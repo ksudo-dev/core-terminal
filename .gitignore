@@ -16,3 +16,4 @@ references/
 target/
 dist/
 *.deb
+.flatpak-builder/
