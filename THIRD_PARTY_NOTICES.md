@@ -45,7 +45,7 @@ in the corresponding package source cache and is not copied into this file.
 | `indexmap` | `2.14.1` | `Apache-2.0 OR MIT` | https://github.com/indexmap-rs/indexmap |
 | `io-lifetimes` | `2.0.4` | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | https://github.com/sunfishcode/io-lifetimes |
 | `itoa` | `1.0.18` | `MIT OR Apache-2.0` | https://github.com/dtolnay/itoa |
-| `libc` | `0.2.189` | `MIT OR Apache-2.0` | https://github.com/rust-lang/libc |
+| `libc` | `0.2.191` | `MIT OR Apache-2.0` | https://github.com/rust-lang/libc |
 | `memchr` | `2.8.3` | `Unlicense OR MIT` | https://github.com/BurntSushi/memchr |
 | `memoffset` | `0.9.1` | `MIT` | https://github.com/Gilnaa/memoffset |
 | `num-conv` | `0.2.2` | `MIT OR Apache-2.0` | https://github.com/jhpratt/num-conv |
@@ -53,7 +53,7 @@ in the corresponding package source cache and is not copied into this file.
 | `pango-sys` | `0.22.9` | `MIT` | https://github.com/gtk-rs/gtk-rs-core |
 | `pin-project-lite` | `0.2.17` | `Apache-2.0 OR MIT` | https://github.com/taiki-e/pin-project-lite |
 | `pkg-config` | `0.3.34` | `MIT OR Apache-2.0` | https://github.com/rust-lang/pkg-config-rs |
-| `plist` | `1.10.1` | `MIT` | https://github.com/ebarnard/rust-plist/ |
+| `plist` | `1.10.5` | `MIT` | https://github.com/ebarnard/rust-plist/ |
 | `powerfmt` | `0.2.0` | `MIT OR Apache-2.0` | https://github.com/jhpratt/powerfmt |
 | `proc-macro-crate` | `3.5.0` | `MIT OR Apache-2.0` | https://github.com/bkchr/proc-macro-crate |
 | `proc-macro2` | `1.0.107` | `MIT OR Apache-2.0` | https://github.com/dtolnay/proc-macro2 |
