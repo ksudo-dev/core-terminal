@@ -137,7 +137,8 @@ sed -e "s/__VERSION__/$version/g" -e "s/__ARCH__/$arch/g" \
   "$repo_root/packaging/control.template" > "$build_root/DEBIAN/control"
 chmod 0644 "$build_root/DEBIAN/control"
 
-find "$build_root" -type d -exec chmod 0755 {} +
+# Clear setgid bits inherited from a shared build directory.
+find "$build_root" -type d -exec chmod 00755 {} +
 (
   cd "$build_root"
   find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums
