@@ -10168,7 +10168,7 @@ fn follow_terminal_dimensions(
     ));
     let mapped_subscription = subscription.clone();
     let weak_state = Rc::downgrade(state);
-    terminal.connect_map(move |terminal| {
+    let subscribe = move |terminal: &vte4::Terminal| {
         if mapped_subscription.borrow().is_some() {
             return;
         }
@@ -10188,7 +10188,11 @@ fn follow_terminal_dimensions(
             }
         });
         *mapped_subscription.borrow_mut() = Some((clock, handler));
-    });
+    };
+    if terminal.is_mapped() {
+        subscribe(terminal);
+    }
+    terminal.connect_map(subscribe);
     terminal.connect_unmap(move |_| {
         if let Some((clock, handler)) = subscription.borrow_mut().take() {
             clock.disconnect(handler);
