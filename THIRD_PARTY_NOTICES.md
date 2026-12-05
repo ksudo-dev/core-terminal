@@ -64,7 +64,7 @@ in the corresponding package source cache and is not copied into this file.
 | `serde` | `1.0.229` | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
 | `serde_core` | `1.0.229` | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
 | `serde_derive` | `1.0.229` | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
-| `serde_json` | `1.0.151` | `MIT OR Apache-2.0` | https://github.com/serde-rs/json |
+| `serde_json` | `1.0.154` | `MIT OR Apache-2.0` | https://github.com/serde-rs/json |
 | `serde_spanned` | `1.1.1` | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | `slab` | `0.4.12` | `MIT` | https://github.com/tokio-rs/slab |
 | `smallvec` | `1.16.0` | `MIT OR Apache-2.0` | https://github.com/servo/rust-smallvec |
