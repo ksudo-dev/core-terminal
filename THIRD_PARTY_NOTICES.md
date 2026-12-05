@@ -45,7 +45,7 @@ in the corresponding package source cache and is not copied into this file.
 | `indexmap` | `2.14.1` | `Apache-2.0 OR MIT` | https://github.com/indexmap-rs/indexmap |
 | `io-lifetimes` | `2.0.4` | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | https://github.com/sunfishcode/io-lifetimes |
 | `itoa` | `1.0.18` | `MIT OR Apache-2.0` | https://github.com/dtolnay/itoa |
-| `libc` | `0.2.189` | `MIT OR Apache-2.0` | https://github.com/rust-lang/libc |
+| `libc` | `0.2.191` | `MIT OR Apache-2.0` | https://github.com/rust-lang/libc |
 | `memchr` | `2.8.3` | `Unlicense OR MIT` | https://github.com/BurntSushi/memchr |
 | `memoffset` | `0.9.1` | `MIT` | https://github.com/Gilnaa/memoffset |
 | `num-conv` | `0.2.2` | `MIT OR Apache-2.0` | https://github.com/jhpratt/num-conv |
