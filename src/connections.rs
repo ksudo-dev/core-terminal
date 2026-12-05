@@ -119,7 +119,9 @@ fn validate_text(
     if value.len() > MAX_FIELD_BYTES {
         return Err(ConnectionError::TooLong { field });
     }
-    if value.chars().any(|c| c.is_control() || c.is_whitespace())
+    if value
+        .chars()
+        .any(|c| c.is_control() || (reject_leading_dash && c.is_whitespace()))
         || (reject_leading_dash && value.starts_with('-'))
     {
         return Err(ConnectionError::Unsafe { field });
@@ -308,6 +310,38 @@ mod tests {
         assert!(SavedConnection {
             label: "bad\nname".into(),
             ..store.connections[0].clone()
+        }
+        .validate()
+        .is_err());
+    }
+    #[test]
+    fn display_names_allow_spaces_without_relaxing_connection_targets() {
+        let connection = SavedConnection {
+            label: "Build server".into(),
+            host: "build.example".into(),
+            user: "builder".into(),
+            port: 22,
+            protocol: Protocol::Ssh,
+            profile: "Development 2".into(),
+        };
+        let mut store = ConnectionStore::default();
+        store.upsert(connection.clone(), None).unwrap();
+        assert_eq!(store.normalize().connections, vec![connection.clone()]);
+        assert!(SavedConnection {
+            host: "build example".into(),
+            ..connection.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(SavedConnection {
+            user: "build user".into(),
+            ..connection.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(SavedConnection {
+            profile: "Development\n2".into(),
+            ..connection
         }
         .validate()
         .is_err());
