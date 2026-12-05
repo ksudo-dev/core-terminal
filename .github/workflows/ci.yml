@@ -65,8 +65,9 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            build-essential libgtk-4-dev libvte-2.91-gtk4-dev
+            build-essential libgtk-4-dev libvte-2.91-gtk4-dev xvfb xauth dbus-x11
       - run: cargo test --locked --all-targets --no-fail-fast
+      - run: xvfb-run -a dbus-run-session -- cargo test --locked automatic_marks_use_the_live_scrollback_page_not_the_viewport -- --ignored --test-threads=1
       - run: scripts/check-flatpak-host-supervisor.py
 
   package:

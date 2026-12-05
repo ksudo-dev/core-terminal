@@ -212,21 +212,10 @@ fn viewport_row(terminal: &vte4::Terminal, y: f64) -> i64 {
     (top + ((y - padding).max(0.0) / terminal.char_height().max(1) as f64).floor()) as i64
 }
 
-fn cursor_scrollback_row(cursor_row: i64, upper: f64, page_size: f64) -> i64 {
-    // VTE reports the cursor relative to the visible terminal rows. The
-    // adjustment's final page is the live bottom of scrollback, even while a
-    // reader has scrolled the viewport away from it.
-    ((upper - page_size).max(0.0) as i64).saturating_add(cursor_row.max(0))
-}
-
 fn automatic_mark_row(terminal: &vte4::Terminal) -> Option<i64> {
-    let adjustment = terminal.vadjustment()?;
     let (_, cursor_row) = terminal.cursor_position();
-    Some(cursor_scrollback_row(
-        cursor_row,
-        adjustment.upper(),
-        adjustment.page_size(),
-    ))
+    // VTE cursor rows are already absolute within scrollback.
+    Some(cursor_row.max(0))
 }
 
 fn action(group: &gio::SimpleActionGroup, name: &str, callback: impl Fn() + 'static) {
@@ -796,9 +785,38 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires an isolated GTK display"]
     fn automatic_marks_use_the_live_scrollback_page_not_the_viewport() {
-        assert_eq!(cursor_scrollback_row(3, 400.0, 24.0), 379);
-        assert_eq!(cursor_scrollback_row(-1, 12.0, 24.0), 0);
+        gtk::init().unwrap();
+        let terminal = vte4::Terminal::new();
+        terminal.set_scrollback_lines(1000);
+        let window = gtk::Window::builder()
+            .default_width(640)
+            .default_height(320)
+            .child(&terminal)
+            .build();
+        window.present();
+        let context = glib::MainContext::default();
+        let drain = || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+            while std::time::Instant::now() < deadline {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        drain();
+        terminal.feed("output\r\n".repeat(200).as_bytes());
+        drain();
+        let adjustment = terminal.vadjustment().unwrap();
+        assert!(adjustment.upper() > adjustment.page_size());
+        let (_, cursor_row) = terminal.cursor_position();
+        assert_eq!(automatic_mark_row(&terminal), Some(cursor_row));
+        adjustment.set_value(adjustment.lower());
+        drain();
+        assert_eq!(automatic_mark_row(&terminal), Some(cursor_row));
+        window.destroy();
     }
 
     #[test]
