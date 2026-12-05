@@ -53,7 +53,7 @@ in the corresponding package source cache and is not copied into this file.
 | `pango-sys` | `0.22.9` | `MIT` | https://github.com/gtk-rs/gtk-rs-core |
 | `pin-project-lite` | `0.2.17` | `Apache-2.0 OR MIT` | https://github.com/taiki-e/pin-project-lite |
 | `pkg-config` | `0.3.34` | `MIT OR Apache-2.0` | https://github.com/rust-lang/pkg-config-rs |
-| `plist` | `1.10.1` | `MIT` | https://github.com/ebarnard/rust-plist/ |
+| `plist` | `1.10.5` | `MIT` | https://github.com/ebarnard/rust-plist/ |
 | `powerfmt` | `0.2.0` | `MIT OR Apache-2.0` | https://github.com/jhpratt/powerfmt |
 | `proc-macro-crate` | `3.5.0` | `MIT OR Apache-2.0` | https://github.com/bkchr/proc-macro-crate |
 | `proc-macro2` | `1.0.107` | `MIT OR Apache-2.0` | https://github.com/dtolnay/proc-macro2 |
