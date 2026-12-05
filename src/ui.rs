@@ -7001,12 +7001,39 @@ fn schedule_acceptance_harness(app: &gtk::Application, state: &Rc<RefCell<UiStat
                 hidden && tab_bar.is_visible()
             })
         };
-        let clean_window_title = state
-            .borrow()
-            .window
-            .title()
-            .as_deref()
-            .is_some_and(|title| title == "Core Terminal");
+        #[allow(deprecated)]
+        let clean_window_title = {
+            let current = state.borrow();
+            current.sessions.active().is_some_and(|session| {
+                let Some(profile) = current.profiles.profile(&session.profile_name) else {
+                    return false;
+                };
+                let Some(terminal) = current.terminals.get(&session.id.get()) else {
+                    return false;
+                };
+                let shell = if profile.shell.trim().is_empty() {
+                    core::login_shell()
+                } else {
+                    profile.shell.clone()
+                };
+                let shell_name = Path::new(&shell)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or(shell);
+                let directory = terminal
+                    .current_directory_uri()
+                    .and_then(|uri| gio::File::for_uri(&uri).path())
+                    .map(|path| path.to_string_lossy().into_owned());
+                let expected = profile_window_title(
+                    profile,
+                    &shell_name,
+                    directory.as_deref(),
+                    terminal.window_title().as_deref(),
+                    (terminal.column_count(), terminal.row_count()),
+                );
+                current.window.title().as_deref() == Some(expected.as_str())
+            })
+        };
         let terminal_can_shrink = state
             .borrow()
             .terminals
@@ -9085,9 +9112,15 @@ fn show_search(state: &Rc<RefCell<UiState>>) {
     let Some(terminal) = terminal else {
         return;
     };
+    build_search_dialog(&parent, &terminal).present();
+}
+
+#[allow(deprecated)]
+fn build_search_dialog(parent: &gtk::ApplicationWindow, terminal: &vte4::Terminal) -> gtk::Dialog {
+    let terminal = terminal.clone();
     let dialog = gtk::Dialog::builder()
         .title("Find in Terminal")
-        .transient_for(&parent)
+        .transient_for(parent)
         .destroy_with_parent(true)
         .modal(false)
         .build();
@@ -9098,19 +9131,38 @@ fn show_search(state: &Rc<RefCell<UiState>>) {
         .placeholder_text("Search text or regular expression")
         .activates_default(true)
         .build();
+    entry.set_widget_name("terminal-search-entry");
     dialog.set_default_response(gtk::ResponseType::Accept);
+    let error = gtk::Label::new(None);
+    error.set_widget_name("terminal-search-error");
+    error.set_wrap(true);
+    error.set_xalign(0.0);
+    error.add_css_class("error");
     dialog.content_area().append(&entry);
+    dialog.content_area().append(&error);
     dialog.connect_response(move |dialog, response| {
         if response == gtk::ResponseType::Accept {
-            if let Ok(regex) = vte4::Regex::for_search(entry.text().as_str(), 0) {
-                terminal.search_set_regex(Some(&regex), 0);
-                terminal.search_set_wrap_around(true);
-                terminal.search_find_next();
+            // VTE requires PCRE2_MULTILINE for searching terminal rows.
+            const PCRE2_MULTILINE: u32 = 0x0000_0400;
+            match vte4::Regex::for_search(entry.text().as_str(), PCRE2_MULTILINE) {
+                Ok(regex) => {
+                    terminal.search_set_regex(Some(&regex), 0);
+                    terminal.search_set_wrap_around(true);
+                    if !terminal.search_find_next() {
+                        error.set_text("No matches found.");
+                        return;
+                    }
+                }
+                Err(problem) => {
+                    error.set_text(&format!("Invalid search expression: {problem}"));
+                    entry.grab_focus();
+                    return;
+                }
             }
         }
         dialog.close();
     });
-    dialog.present();
+    dialog
 }
 
 /// Keep zoom local to the active terminal.  A menu zoom should be immediately
@@ -9676,6 +9728,7 @@ fn open_tab_with_spec(state: &Rc<RefCell<UiState>>, spec: TabLaunchSpec) {
     };
     install_context_actions(&terminal, state, id);
     install_terminal_file_drop(&terminal);
+    follow_terminal_dimensions(&terminal, state, id);
     sync_active_profile_ui(state);
     connect_terminal_shortcuts(&terminal, state.clone(), id);
     let title_state = state.clone();
@@ -10042,9 +10095,97 @@ fn update_tab_title(state: &Rc<RefCell<UiState>>, id: SessionId, terminal: &vte4
         }
     }
     if active {
-        state
-            .window
-            .set_title(Some(title_override.as_deref().unwrap_or("Core Terminal")));
+        let window_title = title_override.unwrap_or_else(|| {
+            profile_window_title(
+                &profile,
+                &shell_name,
+                directory.as_deref(),
+                reported_title.as_deref(),
+                (terminal.column_count(), terminal.row_count()),
+            )
+        });
+        state.window.set_title(Some(&window_title));
+    }
+}
+
+fn follow_terminal_dimensions(
+    terminal: &vte4::Terminal,
+    state: &Rc<RefCell<UiState>>,
+    id: SessionId,
+) {
+    let subscription = Rc::new(RefCell::new(
+        None::<(gtk::gdk::FrameClock, glib::SignalHandlerId)>,
+    ));
+    let mapped_subscription = subscription.clone();
+    let weak_state = Rc::downgrade(state);
+    terminal.connect_map(move |terminal| {
+        if mapped_subscription.borrow().is_some() {
+            return;
+        }
+        let Some(clock) = terminal.frame_clock() else {
+            return;
+        };
+        let terminal = terminal.downgrade();
+        let state = weak_state.clone();
+        let dimensions = Cell::new((0, 0));
+        let handler = clock.connect_after_paint(move |_| {
+            let (Some(terminal), Some(state)) = (terminal.upgrade(), state.upgrade()) else {
+                return;
+            };
+            let current = (terminal.column_count(), terminal.row_count());
+            if dimensions.replace(current) != current {
+                update_tab_title(&state, id, &terminal);
+            }
+        });
+        *mapped_subscription.borrow_mut() = Some((clock, handler));
+    });
+    terminal.connect_unmap(move |_| {
+        if let Some((clock, handler)) = subscription.borrow_mut().take() {
+            clock.disconnect(handler);
+        }
+    });
+}
+
+fn profile_window_title(
+    profile: &TerminalProfile,
+    shell: &str,
+    directory: Option<&str>,
+    reported_title: Option<&str>,
+    dimensions: (i64, i64),
+) -> String {
+    let mut parts = Vec::new();
+    push_title_part(&mut parts, &profile.custom_window_title);
+    if profile.title_show_profile {
+        push_title_part(&mut parts, &profile.name);
+    }
+    if profile.title_show_shell {
+        push_title_part(&mut parts, shell);
+    }
+    if profile.title_show_path {
+        if let Some(directory) = directory {
+            push_title_part(&mut parts, directory);
+        }
+    } else if profile.title_show_directory || profile.title_show_working_directory {
+        if let Some(directory) = directory {
+            let name = Path::new(directory)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| directory.to_owned());
+            push_title_part(&mut parts, &name);
+        }
+    }
+    if profile.title_show_process || profile.title_show_arguments {
+        if let Some(title) = reported_title {
+            push_title_part(&mut parts, title);
+        }
+    }
+    if profile.title_show_dimensions {
+        push_title_part(&mut parts, &format!("{}×{}", dimensions.0, dimensions.1));
+    }
+    if parts.is_empty() {
+        "Core Terminal".into()
+    } else {
+        parts.join(" — ")
     }
 }
 
@@ -10074,17 +10215,13 @@ fn terminal_surface(
         .or(env_image.as_deref());
     if let Some(path) = configured {
         if path.is_file() {
-            let picture = gtk::Picture::for_filename(path);
-            picture.set_can_shrink(true);
-            picture.set_content_fit(match image_mode.unwrap_or(BackgroundImageMode::Scale) {
-                BackgroundImageMode::Center => gtk::ContentFit::ScaleDown,
-                BackgroundImageMode::Scale => gtk::ContentFit::Contain,
-                BackgroundImageMode::Tile => gtk::ContentFit::Cover,
-            });
-            picture.set_opacity((1.0 - background_alpha).clamp(0.0, 1.0));
-            picture.set_hexpand(true);
-            picture.set_vexpand(true);
-            overlay.set_child(Some(&picture));
+            if let Some(image) = background_image_widget(
+                path,
+                image_mode.unwrap_or(BackgroundImageMode::Scale),
+                background_alpha,
+            ) {
+                overlay.set_child(Some(&image));
+            }
         }
     }
     overlay.add_overlay(terminal);
@@ -10348,17 +10485,58 @@ fn refresh_terminal_background(terminal: &vte4::Terminal, profile: &TerminalProf
     let Some(path) = configured.filter(|path| path.is_file()) else {
         return;
     };
-    let picture = gtk::Picture::for_filename(path);
-    picture.set_can_shrink(true);
-    picture.set_content_fit(match profile.background_image_mode {
-        BackgroundImageMode::Center => gtk::ContentFit::ScaleDown,
-        BackgroundImageMode::Scale => gtk::ContentFit::Contain,
-        BackgroundImageMode::Tile => gtk::ContentFit::Cover,
-    });
-    picture.set_opacity((1.0 - profile.background_alpha).clamp(0.0, 1.0));
-    picture.set_hexpand(true);
-    picture.set_vexpand(true);
-    overlay.set_child(Some(&picture));
+    if let Some(image) = background_image_widget(
+        path,
+        profile.background_image_mode,
+        profile.background_alpha,
+    ) {
+        overlay.set_child(Some(&image));
+    }
+}
+
+fn background_image_widget(
+    path: &Path,
+    mode: BackgroundImageMode,
+    background_alpha: f64,
+) -> Option<gtk::Widget> {
+    let image = if mode == BackgroundImageMode::Tile {
+        let pixels = gtk::gdk_pixbuf::Pixbuf::from_file(path).ok()?;
+        let area = gtk::DrawingArea::new();
+        area.set_draw_func(move |_, context, _, _| {
+            use gtk::gdk::prelude::GdkCairoContextExt;
+            context.set_source_pixbuf(&pixels, 0.0, 0.0);
+            paint_repeating_image(context);
+        });
+        area.upcast::<gtk::Widget>()
+    } else {
+        let picture = gtk::Picture::for_filename(path);
+        picture.set_can_shrink(true);
+        picture.set_content_fit(match mode {
+            BackgroundImageMode::Center => gtk::ContentFit::ScaleDown,
+            BackgroundImageMode::Scale => gtk::ContentFit::Contain,
+            BackgroundImageMode::Tile => unreachable!(),
+        });
+        picture.upcast::<gtk::Widget>()
+    };
+    image.set_opacity((1.0 - background_alpha).clamp(0.0, 1.0));
+    image.set_hexpand(true);
+    image.set_vexpand(true);
+    Some(image)
+}
+
+fn paint_repeating_image(context: &gtk::cairo::Context) {
+    context.source().set_extend(gtk::cairo::Extend::Repeat);
+    let _ = context.paint();
+}
+
+fn terminal_control_modifiers(modifiers: gtk::gdk::ModifierType) -> bool {
+    let relevant = gtk::gdk::ModifierType::CONTROL_MASK
+        | gtk::gdk::ModifierType::SHIFT_MASK
+        | gtk::gdk::ModifierType::ALT_MASK
+        | gtk::gdk::ModifierType::SUPER_MASK
+        | gtk::gdk::ModifierType::META_MASK
+        | gtk::gdk::ModifierType::HYPER_MASK;
+    modifiers & relevant == gtk::gdk::ModifierType::CONTROL_MASK
 }
 
 fn enforce_terminal_input_safety(terminal: &vte4::Terminal) {
@@ -10462,25 +10640,17 @@ fn connect_terminal_shortcuts(
                 }
                 if key.is_ascii_digit()
                     && key != '0'
-                    && modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
-                    && !modifiers.intersects(
-                        gtk::gdk::ModifierType::SHIFT_MASK | gtk::gdk::ModifierType::ALT_MASK,
-                    )
+                    && terminal_control_modifiers(modifiers)
                     && state.borrow().settings.ctrl_number_tabs
                 {
                     switch_tab_index(&state, (key as u8 - b'1') as usize);
                     return glib::Propagation::Stop;
                 }
-                if key.eq_ignore_ascii_case(&'t')
-                    && modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
-                    && !modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK)
-                {
+                if key.eq_ignore_ascii_case(&'t') && terminal_control_modifiers(modifiers) {
                     open_tab(&state);
                     return glib::Propagation::Stop;
                 }
-                if key.eq_ignore_ascii_case(&'w')
-                    && modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
-                {
+                if key.eq_ignore_ascii_case(&'w') && terminal_control_modifiers(modifiers) {
                     close_tab(&state, id);
                     return glib::Propagation::Stop;
                 }
@@ -11031,5 +11201,166 @@ fn acceptance_process_liveness_excludes_terminated_states() {
     }
     for state in ["R", "S", "D", "T", "t", "I", "?"] {
         assert!(acceptance_state_is_live(state));
+    }
+}
+
+#[cfg(test)]
+mod parity_regression_tests {
+    use super::*;
+
+    #[test]
+    fn window_title_uses_enabled_profile_components_and_custom_text() {
+        let mut profile = TerminalProfile::homebrew();
+        profile.custom_window_title = "Build log".into();
+        profile.title_show_path = false;
+        profile.title_show_dimensions = true;
+        assert_eq!(
+            profile_window_title(
+                &profile,
+                "bash",
+                Some("/tmp/project"),
+                Some("make test"),
+                (80, 24)
+            ),
+            "Build log — Homebrew — bash — project — make test — 80×24"
+        );
+        profile.title_show_path = true;
+        assert!(
+            profile_window_title(&profile, "bash", Some("/tmp/project"), None, (80, 24))
+                .contains(" — /tmp/project — ")
+        );
+        profile.title_show_profile = false;
+        profile.title_show_shell = false;
+        profile.title_show_directory = false;
+        profile.title_show_working_directory = false;
+        profile.title_show_path = false;
+        profile.title_show_process = false;
+        profile.title_show_arguments = false;
+        profile.title_show_dimensions = false;
+        assert_eq!(
+            profile_window_title(
+                &profile,
+                "bash",
+                Some("/tmp/project"),
+                Some("make"),
+                (80, 24)
+            ),
+            "Build log"
+        );
+        profile.custom_window_title.clear();
+        assert_eq!(
+            profile_window_title(&profile, "bash", None, None, (80, 24)),
+            "Core Terminal"
+        );
+    }
+
+    #[test]
+    fn window_title_handles_root_missing_metadata_and_duplicate_components() {
+        let mut profile = TerminalProfile::homebrew();
+        profile.custom_window_title = "Homebrew".into();
+        assert_eq!(
+            profile_window_title(&profile, "bash", Some("/"), Some("bash"), (80, 24)),
+            "Homebrew — bash — /"
+        );
+        assert_eq!(
+            profile_window_title(&profile, "bash", None, None, (80, 24)),
+            "Homebrew — bash"
+        );
+    }
+
+    #[test]
+    fn tab_shortcuts_require_exact_control_modifier() {
+        use gtk::gdk::ModifierType as M;
+        assert!(terminal_control_modifiers(M::CONTROL_MASK));
+        assert!(terminal_control_modifiers(M::CONTROL_MASK | M::LOCK_MASK));
+        assert!(!terminal_control_modifiers(M::empty()));
+        for extra in [
+            M::SHIFT_MASK,
+            M::ALT_MASK,
+            M::SUPER_MASK,
+            M::META_MASK,
+            M::HYPER_MASK,
+        ] {
+            assert!(!terminal_control_modifiers(M::CONTROL_MASK | extra));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an isolated GTK display"]
+    #[allow(deprecated)]
+    fn search_dialog_preserves_invalid_and_unmatched_queries() {
+        gtk::init().expect("isolated display must initialize GTK");
+        let parent = gtk::ApplicationWindow::builder().build();
+        let terminal = vte4::Terminal::new();
+        parent.set_child(Some(&terminal));
+        parent.present();
+        terminal.feed(b"parity-search-fixture\r\n");
+        let settle = || {
+            for _ in 0..20 {
+                while glib::MainContext::default().pending() {
+                    glib::MainContext::default().iteration(false);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        settle();
+        let dialog = build_search_dialog(&parent, &terminal);
+        dialog.present();
+        settle();
+        let entry = find_widget_by_name(dialog.upcast_ref(), "terminal-search-entry")
+            .unwrap()
+            .downcast::<gtk::Entry>()
+            .unwrap();
+        let error = find_widget_by_name(dialog.upcast_ref(), "terminal-search-error")
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap();
+        entry.set_text("[");
+        dialog.response(gtk::ResponseType::Accept);
+        assert!(dialog.is_visible());
+        assert!(error.text().starts_with("Invalid search expression:"));
+        assert_eq!(entry.text(), "[");
+        entry.set_text("missing-query-fixture");
+        dialog.response(gtk::ResponseType::Accept);
+        assert!(dialog.is_visible());
+        assert_eq!(error.text(), "No matches found.");
+        entry.set_text("parity-search-fixture");
+        dialog.response(gtk::ResponseType::Accept);
+        settle();
+        assert!(!dialog.is_visible());
+        parent.close();
+    }
+
+    #[test]
+    fn tiled_background_repeats_original_pixels_without_stretching() {
+        use gtk::cairo::{Context, Format, ImageSurface};
+        let tile = ImageSurface::create(Format::ARgb32, 2, 1).unwrap();
+        let painter = Context::new(&tile).unwrap();
+        painter.set_source_rgb(1.0, 0.0, 0.0);
+        painter.rectangle(0.0, 0.0, 1.0, 1.0);
+        painter.fill().unwrap();
+        painter.set_source_rgb(0.0, 0.0, 1.0);
+        painter.rectangle(1.0, 0.0, 1.0, 1.0);
+        painter.fill().unwrap();
+        let mut output = ImageSurface::create(Format::ARgb32, 6, 2).unwrap();
+        let painter = Context::new(&output).unwrap();
+        painter.set_source_surface(&tile, 0.0, 0.0).unwrap();
+        paint_repeating_image(&painter);
+        drop(painter);
+        output.flush();
+        let stride = output.stride() as usize;
+        let data = output.data().unwrap();
+        let pixel = |x: usize, y: usize| {
+            let offset = y * stride + x * 4;
+            u32::from_ne_bytes(data[offset..offset + 4].try_into().unwrap())
+        };
+        for y in 0..2 {
+            for x in 0..6 {
+                assert_eq!(
+                    pixel(x, y),
+                    if x % 2 == 0 { 0xffff0000 } else { 0xff0000ff }
+                );
+            }
+        }
     }
 }
